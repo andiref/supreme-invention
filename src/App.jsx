@@ -15,6 +15,7 @@ const YieldView = lazy(() => import('./components/views/YieldView.jsx'));
 const TimeView = lazy(() => import('./components/views/TimeView.jsx'));
 const LibraryView = lazy(() => import('./components/views/LibraryView.jsx'));
 const ReportView = lazy(() => import('./components/report/ReportView.jsx'));
+const YearReviewView = lazy(() => import('./components/views/YearReviewView.jsx'));
 const EquipmentView = lazy(() => import('./components/equipment/EquipmentView.jsx'));
 const DataHealthView = lazy(() => import('./components/views/DataHealthView.jsx'));
 const QualityAssistantView = lazy(() => import('./components/views/QualityAssistantView.jsx'));
@@ -112,6 +113,7 @@ export default function App() {
             onDataChanged={handleRefresh}
           />
         )}
+        {currentView === 'year' && <YearReviewView defectRows={defectRows} prodVolRows={prodVolRows} showToast={showToast} />}
         {currentView === 'equipment' && (
           <EquipmentView equipment={equipment} showToast={showToast} showConfirm={showConfirm} onDataChanged={handleRefresh} />
         )}

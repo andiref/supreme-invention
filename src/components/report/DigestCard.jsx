@@ -53,7 +53,7 @@ function IconArrowUp({ size = 10, color = '#dc2626' }) {
   );
 }
 
-function Pill({ text, tone, dot }) {
+export function Pill({ text, tone, dot }) {
   const t = PILL_TONES[tone] || PILL_TONES.green;
   return (
     <span style={{
@@ -111,10 +111,10 @@ function KpiBlock({
 /** Narrow bordered card holding the customer/week identity plus the YIELD
  * and DPPM headline numbers — this is now the card's only "header", since
  * the separate status/report-meta strip was removed. */
-function MetricsBox({
+export function MetricsBox({
   customer, weekBadge, hasCurrentData, latestYieldOverall, yieldAboveTarget, yieldDelta, prevWeekLabel,
   latestDppm, dppmWithinLimit, dppmDelta, yieldAvg4wk, dppmAvg4wk,
-  rollup, totalInsp, totalFailed, rollupWeekCount,
+  rollup, totalInsp, totalFailed, rollupWeekCount, children,
 }) {
   return (
     <div style={{
@@ -203,6 +203,7 @@ function MetricsBox({
           </div>
         </div>
       )}
+      {children}
       {/* single flexible spacer now sits at the very bottom, so any
           leftover height (from stretching to match the defects box) shows
           up as breathing room under the content instead of as a gap
@@ -213,7 +214,7 @@ function MetricsBox({
 }
 
 function DefectRow({
-  rank, defect, count, model, comp, trendInfo,
+  rank, defect, count, model, comp, trendInfo, priorLabel = 'prior wk',
 }) {
   const meta = DEFECT_RANK_META[rank - 1] || DEFECT_RANK_META[DEFECT_RANK_META.length - 1];
   return (
@@ -261,7 +262,7 @@ function DefectRow({
             fontSize: 11, color: '#8a98aa', textAlign: 'right', lineHeight: 1.4, maxWidth: 100,
           }}
           >
-            <b style={{ color: '#243b63', fontSize: 12 }}>{trendInfo.currentRatePct.toFixed(2)}%</b> vs {trendInfo.previousRatePct.toFixed(2)}% prior wk
+            <b style={{ color: '#243b63', fontSize: 12 }}>{trendInfo.currentRatePct.toFixed(2)}%</b> vs {trendInfo.previousRatePct.toFixed(2)}% {priorLabel}
           </div>
         )}
       </div>
@@ -270,7 +271,7 @@ function DefectRow({
 }
 
 /** Bordered card holding the ranked Top-3 defects list. */
-function DefectsBox({ t3, topOf, defectTrendInfo }) {
+export function DefectsBox({ t3, topOf, defectTrendInfo, priorLabel }) {
   return (
     <div style={{
       width: 380, flexShrink: 0, minWidth: 0, border: '1px solid #dbe3ef', borderRadius: 12, background: '#ffffff', padding: '20px 22px',
@@ -293,6 +294,7 @@ function DefectsBox({ t3, topOf, defectTrendInfo }) {
             model={topOf(defect, 'model')}
             comp={topOf(defect, 'comp')}
             trendInfo={defectTrendInfo(defect)}
+            priorLabel={priorLabel}
           />
         ))
       ) : (
