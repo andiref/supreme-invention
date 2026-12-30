@@ -5,6 +5,7 @@ const VIEWS = [
   { id: 'time', label: '⏱ Time' },
   { id: 'library', label: '📖 Library' },
   { id: 'report', label: '📧 Report' },
+  { id: 'year', label: '📅 Year in Review' },
   { id: 'equipment', label: '🔧 Equipment' },
   { id: 'health', label: '🛡 Data Health' },
   { id: 'assistant', label: '🤖 Quality Assistant' },

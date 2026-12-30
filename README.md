@@ -16,6 +16,7 @@ A single-user SMT quality analysis and report tool. The app is intentionally foc
 3. Open **Quality Assistant** and choose week/customer/model scope.
 4. Review priority findings, top defect drivers, standard checks, and CAPA memory.
 5. Use the **Report** tab to prepare the on-screen customer report and export the **SMT Digest PNG**.
+6. Use the **Year in Review** tab to export a digest-style PNG with the yearly scorecard, monthly trend, top defects (H1 vs H2), customer/model ranking and next-year focus items. Focus owners and targets are saved in the browser only.
 
 ## Important
 
