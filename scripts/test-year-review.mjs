@@ -83,4 +83,20 @@ assert.equal(other.customers.length, 1);
 assert.equal(other.pareto[0].trend, null); // no H1 production to compare with
 assert.equal(buildYearReview('2024', defects, prodVol), null);
 
+// Single-customer detail.
+assert.equal(r.detail, null);
+const casco = buildYearReview('2026', defects, prodVol, { customer: 'CASCO' }).detail;
+assert.deepEqual(casco.models.map((m) => m.model), ['M2', 'M1']);
+assert.equal(casco.models[1].failed, 2);
+assert.equal(casco.models[1].months[0].inspected, 1000);
+assert.equal(casco.models[1].months[6].yieldPct, null);
+assert.equal(casco.sides.top.failed, 5);
+assert.equal(casco.sides.bot.yieldPct, null);
+near(casco.defectMonths[0].rates[0], 2);
+near(casco.defectMonths[0].rates[6], 1.5);
+assert.equal(casco.defectMonths[0].rates[1], null);
+assert.deepEqual([casco.hotspots[0].model, casco.hotspots[0].comp, casco.hotspots[0].count], ['M2', 'U1', 3]);
+assert.equal(casco.worstWeeks[0].week, '2026-W02'); // 2/1000 is worse than 3/2000
+assert.equal(casco.worstWeeks[0].topDefect, 'Bridge');
+
 console.log('year review calculation tests: PASS');
