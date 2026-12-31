@@ -94,6 +94,98 @@ function focusFor(defect, scope, inspected, period) {
   };
 }
 
+const topName = (rows, keyFn) => countBy(rows, keyFn)[0] || ['', 0];
+
+/**
+ * The extra breakdowns shown on a single customer's page.
+ * @param {MetricRow[]} metrics  matched metrics for the year and customer
+ * @param {DefectRow[]} rows     defect rows with production volume
+ * @param {string[]} defects     the Pareto's defect names, biggest first
+ */
+function customerDetail(metrics, rows, defects) {
+  const isH1 = (r) => monthNumber(r.week) <= 6;
+  const totals = (list) => {
+    const inspected = sumOf(list, 'totalInsp');
+    const failed = sumOf(list, 'totalFailed');
+    return { inspected, failed, yieldPct: yieldOf(inspected, failed) };
+  };
+  const monthsOf = (list) => Array.from({ length: 12 }, (_, i) => totals(list.filter((m) => monthNumber(m.week) === i + 1)));
+
+  const side = (inspKey, failKey) => {
+    const inspected = sumOf(metrics, inspKey);
+    const failed = sumOf(metrics, failKey);
+    return { inspected, failed, yieldPct: yieldOf(inspected, failed) };
+  };
+
+  const monthInspected = monthsOf(metrics).map((m) => m.inspected);
+  const defectMonths = defects.map((defect) => {
+    const hits = rows.filter((d) => d.defect === defect);
+    return {
+      defect,
+      rates: monthInspected.map((inspected, i) => per1000(hits.filter((d) => monthNumber(d.week) === i + 1).length, inspected)),
+    };
+  });
+
+  const modelKey = (r) => String(r.model || '').trim().toLowerCase();
+  const groups = new Map();
+  metrics.forEach((m) => {
+    const k = modelKey(m);
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(m);
+  });
+  const failRate = (t) => (t.inspected > 0 ? t.failed / t.inspected : null);
+  const models = [...groups.entries()].map(([k, list]) => {
+    const own = rows.filter((d) => modelKey(d) === k);
+    const [topDefect, topDefectCount] = topName(own, (d) => d.defect);
+    const [topComp, topCompCount] = topName(own, (d) => d.comp);
+    const h1 = totals(list.filter(isH1));
+    const h2 = totals(list.filter((m) => !isH1(m)));
+    return {
+      model: String(list[0].model || '').trim(),
+      ...totals(list),
+      topDefect,
+      topDefectCount,
+      topComp,
+      topCompCount,
+      trend: trendWord(failRate(h1), failRate(h2)),
+      months: monthsOf(list),
+    };
+  }).sort((a, b) => b.failed - a.failed || b.inspected - a.inspected);
+
+  // A reference designator only means something within one model.
+  const hotspots = countBy(rows, (d) => JSON.stringify([modelKey(d), d.comp])).slice(0, 10).map(([key, count]) => {
+    const [model, comp] = JSON.parse(key);
+    const hits = rows.filter((d) => modelKey(d) === model && d.comp === comp);
+    const [topDefect, topDefectCount] = topName(hits, (d) => d.defect);
+    return {
+      model: String(hits[0].model || '').trim(),
+      comp,
+      count,
+      share: (count / rows.length) * 100,
+      topDefect,
+      topDefectCount,
+    };
+  });
+
+  const worstWeeks = [...new Set(metrics.map((m) => m.week))]
+    .map((week) => ({ week, ...totals(metrics.filter((m) => m.week === week)) }))
+    .filter((w) => w.failed > 0)
+    .sort((a, b) => a.yieldPct - b.yieldPct)
+    .slice(0, 5)
+    .map((w) => {
+      const own = rows.filter((d) => d.week === w.week);
+      return { ...w, topDefect: topName(own, (d) => d.defect)[0], topModel: topName(own, (d) => d.model)[0] };
+    });
+
+  return {
+    sides: { top: side('inspTOP', 'failedTOP'), bot: side('inspBOT', 'failedBOT') },
+    defectMonths,
+    models,
+    hotspots,
+    worstWeeks,
+  };
+}
+
 /**
  * @param {string} year              e.g. "2026"
  * @param {DefectRow[]} defectRows
@@ -222,6 +314,7 @@ export function buildYearReview(year, defectRows, prodVolRows, { customer = 'ALL
     pareto,
     customers,
     models,
+    detail: customer === 'ALL' ? null : customerDetail(metrics, rows, pareto.map((x) => x.defect)),
     focus: suggestFocus(rows, h2Rows, inspected, h2Inspected),
     /** Recomputes a focus item after the user swaps in a different defect. */
     focusFor: (defect) => {

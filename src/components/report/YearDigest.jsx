@@ -1,56 +1,15 @@
 import { forwardRef } from 'react';
 import { MetricsBox, DefectsBox, Pill } from './DigestCard.jsx';
 import DigestMiniChart from './DigestMiniChart.jsx';
+import YearCustomerDetail from './YearCustomerDetail.jsx';
 import {
   YIELD_TARGET, DPPM_LIMIT, DEFECT_RANK_META, fmtInt,
 } from '../../brain/index.js';
+import {
+  MONTHS, NAVY, MUTED, LINE, GREEN, RED, box, TREND_PILL, Title, Row, fmtRate, dppmOf, yieldColor,
+} from './yearDigestParts.jsx';
 
-export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
-// Same fixed light "email document" palette as the weekly digest. Laid out
-// with plain divs: the app's #yc-root table styles would otherwise leak in.
-const NAVY = '#102a56';
-const MUTED = '#71819b';
-const LINE = '#e7edf5';
-const GREEN = '#16a34a';
-const RED = '#dc2626';
-const box = { border: '1px solid #dbe3ef', borderRadius: 12, background: '#ffffff', padding: '20px 22px' };
-const TREND_PILL = {
-  better: { text: 'BETTER ↓', tone: 'green' },
-  worse: { text: 'WORSE ↑', tone: 'red' },
-  same: { text: 'ABOUT SAME →', tone: 'amber' },
-  new: { text: 'NEW IN H2', tone: 'orange' },
-};
 const RATE_TREND = { better: 'falling', worse: 'rising', same: 'flat' };
-
-const fmtRate = (v) => (v == null ? '—' : v.toFixed(v > 0 && v < 0.1 ? 3 : 2));
-const dppmOf = (failed, inspected) => (inspected ? (failed / inspected) * 1e6 : null);
-const yieldColor = (v) => (v == null ? MUTED : v >= YIELD_TARGET ? GREEN : RED);
-
-function Title({ children, sub }) {
-  return (
-    <div style={{ marginBottom: 10 }}>
-      <div style={{ fontSize: 19, fontWeight: 800, color: NAVY }}>{children}</div>
-      {sub && <div style={{ fontSize: 12, color: MUTED, marginTop: 4 }}>{sub}</div>}
-    </div>
-  );
-}
-
-/** One flex row of a table; `cols` are [content, flex, align, style]. */
-function Row({ cols, head = false }) {
-  return (
-    <div style={{
-      display: 'flex', gap: 10, alignItems: 'center', padding: head ? '6px 0' : '8px 0',
-      borderTop: head ? 'none' : `1px solid ${LINE}`,
-      fontSize: head ? 11 : 13, fontWeight: head ? 800 : 500, color: head ? MUTED : '#243b63',
-    }}
-    >
-      {cols.map(([content, flex, align = 'right', style], i) => (
-        <div key={i} style={{ flex, minWidth: 0, textAlign: align, overflowWrap: 'anywhere', ...style }}>{content}</div>
-      ))}
-    </div>
-  );
-}
 
 function MonthStrip({ months }) {
   const lines = [
@@ -173,6 +132,7 @@ const YearDigest = forwardRef(function YearDigest({ review, title, preliminary, 
     return { trend: RATE_TREND[p.trend], currentRatePct: p.h2Rate / 10, previousRatePct: p.h1Rate / 10 };
   };
   const dppm = dppmOf(review.failed, review.inspected);
+  const { detail } = review;
 
   return (
     <div ref={ref} style={{
@@ -204,6 +164,16 @@ const YearDigest = forwardRef(function YearDigest({ review, title, preliminary, 
               </div>
             ))}
           </div>
+          {detail && (
+            <div style={{ borderTop: `1px solid ${LINE}`, marginTop: 16, paddingTop: 16, display: 'flex', gap: 24 }}>
+              {[['TOP Side Yield', detail.sides.top], ['BOT Side Yield', detail.sides.bot]].map(([label, side]) => (
+                <div key={label}>
+                  <div style={{ fontSize: 12, color: MUTED }}>{label}</div>
+                  <div style={{ fontSize: 21, fontWeight: 800, color: yieldColor(side.yieldPct), marginTop: 3 }}>{side.yieldPct == null ? '—' : `${side.yieldPct.toFixed(2)}%`}</div>
+                </div>
+              ))}
+            </div>
+          )}
         </MetricsBox>
         <DefectsBox
           t3={top3.map((p) => [p.defect, p.count])}
@@ -236,10 +206,12 @@ const YearDigest = forwardRef(function YearDigest({ review, title, preliminary, 
       </div>
       <MonthStrip months={months} />
       <Pareto pareto={pareto} />
-      <div style={{ display: 'flex', gap: 20, alignItems: 'flex-start' }}>
-        <Ranking title="Customers" sub="Ranked by failed quantity" rows={review.customers} nameLabel="Customer" nameOf={(r) => r.customer} />
-        <Ranking title="Models with the Most Fails" sub="Top 10, ranked by failed quantity" rows={review.models.slice(0, 10)} nameLabel="Model" nameOf={(r) => `${r.customer} · ${r.model}`} />
-      </div>
+      {detail ? <YearCustomerDetail detail={detail} /> : (
+        <div style={{ display: 'flex', gap: 20, alignItems: 'flex-start' }}>
+          <Ranking title="Customers" sub="Ranked by failed quantity" rows={review.customers} nameLabel="Customer" nameOf={(r) => r.customer} />
+          <Ranking title="Models with the Most Fails" sub="Top 10, ranked by failed quantity" rows={review.models.slice(0, 10)} nameLabel="Model" nameOf={(r) => `${r.customer} · ${r.model}`} />
+        </div>
+      )}
       <Focus year={Number(review.year) + 1} items={focusItems} />
     </div>
   );
