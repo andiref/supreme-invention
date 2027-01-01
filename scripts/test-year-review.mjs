@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { buildDefectRow } from '../src/brain/defectRow.js';
 import {
-  buildYearReview, reviewYears, isoWeeksInYear, yearClosesAt,
+  buildYearReview, buildRangeReview, weeksForDates, reviewYears, isoWeeksInYear, yearClosesAt,
 } from '../src/brain/yearReview.js';
 import { calcMetrics } from '../src/brain/metrics.js';
 
@@ -43,20 +43,20 @@ assert.equal(r.zeroDefectCombos, 1);
 near(r.yieldPct, ((4500 - 6) / 4500) * 100);
 
 // Months add up to the year, W53 lands in December.
-assert.equal(r.months.length, 12);
-assert.equal(r.months.reduce((s, m) => s + m.inspected, 0), r.inspected);
-assert.equal(r.months.reduce((s, m) => s + m.defects, 0), r.defects);
-assert.equal(r.months[11].inspected, 500);
-assert.equal(r.months[1].yieldPct, null);
-assert.equal(r.bestMonth.month, 12);
-assert.equal(r.worstMonth.month, 1);
+assert.equal(r.buckets.length, 12);
+assert.equal(r.buckets.reduce((s, m) => s + m.inspected, 0), r.inspected);
+assert.equal(r.buckets.reduce((s, m) => s + m.defects, 0), r.defects);
+assert.equal(r.buckets[11].inspected, 500);
+assert.equal(r.buckets[1].yieldPct, null);
+assert.equal(r.best.label, 'Dec');
+assert.equal(r.worst.label, 'Jan');
 
 // Pareto: rates are per 1,000 inspected in each half (H1 1000, H2 3500).
 const bridge = r.pareto[0];
 assert.equal(bridge.defect, 'Bridge');
 assert.equal(bridge.count, 5);
-near(bridge.h1Rate, 2);
-near(bridge.h2Rate, (3 / 3500) * 1000);
+near(bridge.firstRate, 2);
+near(bridge.secondRate, (3 / 3500) * 1000);
 assert.equal(bridge.trend, 'better');
 assert.deepEqual([bridge.topModel, bridge.topModelCount, bridge.topComp, bridge.topCompCount], ['M2', 3, 'U1', 4]);
 assert.equal(r.pareto.find((p) => p.defect === 'Skew').trend, 'new');
@@ -88,15 +88,50 @@ assert.equal(r.detail, null);
 const casco = buildYearReview('2026', defects, prodVol, { customer: 'CASCO' }).detail;
 assert.deepEqual(casco.models.map((m) => m.model), ['M2', 'M1']);
 assert.equal(casco.models[1].failed, 2);
-assert.equal(casco.models[1].months[0].inspected, 1000);
-assert.equal(casco.models[1].months[6].yieldPct, null);
+assert.equal(casco.models[1].buckets[0].inspected, 1000);
+assert.equal(casco.models[1].buckets[6].yieldPct, null);
 assert.equal(casco.sides.top.failed, 5);
 assert.equal(casco.sides.bot.yieldPct, null);
-near(casco.defectMonths[0].rates[0], 2);
-near(casco.defectMonths[0].rates[6], 1.5);
-assert.equal(casco.defectMonths[0].rates[1], null);
+near(casco.defectBuckets[0].rates[0], 2);
+near(casco.defectBuckets[0].rates[6], 1.5);
+assert.equal(casco.defectBuckets[0].rates[1], null);
 assert.deepEqual([casco.hotspots[0].model, casco.hotspots[0].comp, casco.hotspots[0].count], ['M2', 'U1', 3]);
 assert.equal(casco.worstWeeks[0].week, '2026-W02'); // 2/1000 is worse than 3/2000
 assert.equal(casco.worstWeeks[0].topDefect, 'Bridge');
+
+// Date ranges: dates snap to whole weeks, columns depend on the length.
+assert.deepEqual(weeksForDates('2026-07-22', '2026-07-22'), { from: '2026-W30', to: '2026-W30' });
+assert.deepEqual(weeksForDates('2026-12-30', '2027-01-03'), { from: '2026-W53', to: '2026-W53' });
+assert.equal(weeksForDates('2026-08-01', '2026-07-01'), null);
+assert.equal(weeksForDates('', '2026-07-01'), null);
+assert.equal(weeksForDates('0002-01-01', '2026-07-01'), null);
+
+const one = buildRangeReview('2026-W30', '2026-W30', defects, prodVol);
+assert.equal(one.unit, 'week');
+assert.equal(one.inspected, 3000);
+assert.equal(one.buckets.length, 1);
+assert.equal(one.pareto[0].trend, null); // one week has no second half
+assert.equal(one.focus[0].period, 'Period');
+assert.equal(one.closesAt.getTime(), new Date(2026, 6, 27, 7).getTime());
+
+const short = buildRangeReview('2026-W29', '2026-W31', defects, prodVol);
+assert.deepEqual(short.buckets.map((b) => b.label), ['WW29', 'WW30', 'WW31']);
+assert.equal(short.weekCount, 1);
+assert.equal(short.weeksInPeriod, 3);
+
+// Past the end of the data: no empty columns, and halves split the data weeks.
+const long = buildRangeReview('2025-W01', '2027-W10', defects, prodVol);
+assert.equal(long.unit, 'quarter');
+assert.deepEqual([long.buckets[0].label, long.buckets.at(-1).label], ['Q1 25', 'Q4 26']);
+assert.equal(long.inspected, 4500 + 9999);
+assert.equal(long.halves.firstSpan, 'WW10–WW02');
+
+const mid = buildRangeReview('2026-W02', '2026-W53', defects, prodVol);
+assert.equal(mid.unit, 'month');
+assert.equal(mid.buckets.length, 12);
+assert.equal(mid.halves.second, '2nd half');
+assert.equal(mid.focus[0].period, 'Period'); // second half (W53) has no defects
+assert.equal(buildRangeReview('2026-W02', '2026-W30', defects, prodVol).focus[0].period, '2nd half');
+assert.equal(buildRangeReview('2026-W10', '2026-W20', defects, prodVol), null);
 
 console.log('year review calculation tests: PASS');

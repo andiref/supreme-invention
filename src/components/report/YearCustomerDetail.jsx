@@ -2,20 +2,20 @@
 import { fmtInt, YIELD_TARGET } from '../../brain/index.js';
 import { Pill } from './DigestCard.jsx';
 import {
-  MONTHS, NAVY, MUTED, box, TREND_PILL, Title, Row, fmtRate, dppmOf, yieldColor,
+  UNIT, NAVY, MUTED, box, TREND_PILL, Title, Row, fmtRate, dppmOf, yieldColor,
 } from './yearDigestParts.jsx';
 
 const MODEL_LIMIT = 20;
 const pct = (v) => (v == null ? '—' : `${v.toFixed(2)}%`);
 const named = (name, count) => (name ? `${name} (${count})` : '—');
 
-function DefectHeatmap({ defectMonths }) {
-  const max = Math.max(0, ...defectMonths.flatMap((d) => d.rates.map((v) => v || 0)));
+function DefectHeatmap({ defectBuckets, labels, unit }) {
+  const max = Math.max(0, ...defectBuckets.flatMap((d) => d.rates.map((v) => v || 0)));
   return (
     <div style={box}>
-      <Title sub="Defects per 1,000 inspected. Darker red means a higher rate.">Defects by Month</Title>
-      <Row head cols={[['Defect', 2.2, 'left'], ...MONTHS.map((m) => [m, 1, 'center'])]} />
-      {defectMonths.map(({ defect, rates }) => (
+      <Title sub="Defects per 1,000 inspected. Darker red means a higher rate.">{`Defects by ${UNIT[unit].one}`}</Title>
+      <Row head cols={[['Defect', 2.2, 'left'], ...labels.map((m) => [m, 1, 'center'])]} />
+      {defectBuckets.map(({ defect, rates }) => (
         <Row
           key={defect}
           cols={[
@@ -31,14 +31,14 @@ function DefectHeatmap({ defectMonths }) {
   );
 }
 
-function ModelDetail({ models }) {
+function ModelDetail({ models, labels, unit, halves }) {
   const shown = models.slice(0, MODEL_LIMIT);
   const count = models.length > MODEL_LIMIT ? `Top ${MODEL_LIMIT} of ${models.length} models` : `All ${models.length} model(s)`;
   return (
     <>
       <div style={box}>
-        <Title sub={`${count}, ranked by failed quantity. H1 → H2 compares the failed rate.`}>Model Detail</Title>
-        <Row head cols={[['Model', 2.2, 'left'], ['Inspected', 1.1], ['Failed', 0.8], ['Yield', 1], ['DPPM', 0.9], ['H1 → H2', 1.6], ['Top Defect', 2.4, 'left'], ['Top Component', 1.6, 'left']]} />
+        <Title sub={`${count}, ranked by failed quantity. ${halves.first} → ${halves.second} compares the failed rate.`}>Model Detail</Title>
+        <Row head cols={[['Model', 2.2, 'left'], ['Inspected', 1.1], ['Failed', 0.8], ['Yield', 1], ['DPPM', 0.9], [`${halves.first} → ${halves.second}`, 1.6], ['Top Defect', 2.4, 'left'], ['Top Component', 1.6, 'left']]} />
         {shown.map((m) => (
           <Row
             key={m.model}
@@ -56,14 +56,14 @@ function ModelDetail({ models }) {
         ))}
       </div>
       <div style={box}>
-        <Title sub={`Yield per month. Red is below the ${YIELD_TARGET}% target, a dash means not built.`}>Model Yield by Month</Title>
-        <Row head cols={[['Model', 2.2, 'left'], ...MONTHS.map((m) => [m, 1])]} />
+        <Title sub={`Yield per ${unit}. Red is below the ${YIELD_TARGET}% target, a dash means not built.`}>{`Model Yield by ${UNIT[unit].one}`}</Title>
+        <Row head cols={[['Model', 2.2, 'left'], ...labels.map((m) => [m, 1])]} />
         {shown.map((m) => (
           <Row
             key={m.model}
             cols={[
               [m.model, 2.2, 'left', { fontWeight: 800, color: NAVY }],
-              ...m.months.map((x) => [pct(x.yieldPct), 1, 'right', { color: yieldColor(x.yieldPct) }]),
+              ...m.buckets.map((x) => [pct(x.yieldPct), 1, 'right', { color: yieldColor(x.yieldPct) }]),
             ]}
           />
         ))}
@@ -113,11 +113,11 @@ function HotspotsAndWeeks({ hotspots, worstWeeks }) {
   );
 }
 
-export default function YearCustomerDetail({ detail }) {
+export default function YearCustomerDetail({ detail, labels, unit, halves }) {
   return (
     <>
-      {detail.defectMonths.length > 0 && <DefectHeatmap defectMonths={detail.defectMonths} />}
-      <ModelDetail models={detail.models} />
+      {detail.defectBuckets.length > 0 && <DefectHeatmap defectBuckets={detail.defectBuckets} labels={labels} unit={unit} />}
+      <ModelDetail models={detail.models} labels={labels} unit={unit} halves={halves} />
       <HotspotsAndWeeks hotspots={detail.hotspots} worstWeeks={detail.worstWeeks} />
     </>
   );
