@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import {
   calcMetrics, distinctCustomers, distinctCustomerGroups, combinedCustomerGroups,
-  reviewYears, buildYearReview, formatDate, fmtInt,
+  reviewYears, buildYearReview, buildRangeReview, weeksForDates, isoWeekStart, formatDate, fmtInt,
 } from '../../brain/index.js';
 import { Card } from '../common/Kpi.jsx';
 import FilterField from '../common/FilterField.jsx';
@@ -9,6 +9,27 @@ import YearDigest from '../report/YearDigest.jsx';
 
 const weekLabel = (w) => `WW${String(w).slice(6)}`;
 const fmtRate = (v) => (v == null ? '—' : v.toFixed(v > 0 && v < 0.1 ? 3 : 2));
+const pad = (n) => String(n).padStart(2, '0');
+const isoDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const dayLabel = (d) => d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+
+/** Monday of a week, or a day `offset` days from it. */
+function weekDay(week, offset = 0) {
+  const d = isoWeekStart(week);
+  d.setDate(d.getDate() + offset);
+  return d;
+}
+
+function DateField({ label, value, onChange }) {
+  return (
+    <div className="fl" style={{ flex: 'none', width: 160 }}>
+      <div className="fl-lbl">{label}</div>
+      {/* the app-wide date input style is larger than the selects beside it */}
+      <input type="date" aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}
+        style={{ padding: '4px 9px', fontSize: 11, height: 28, borderRadius: 4, background: 'var(--yc-input-bg)', border: '1px solid var(--yc-input-border)', color: 'var(--yc-text)', fontFamily: "'Courier New', monospace" }} />
+    </div>
+  );
+}
 
 /** Owner / target edits, kept in this browser only, per year + customer. */
 function useFocusEdits(key) {
@@ -111,24 +132,38 @@ export default function YearReviewView({ defectRows, prodVolRows, showToast }) {
   const [yearPick, setYearPick] = useState('');
   const year = years.includes(yearPick) ? yearPick : years[0];
 
+  const [mode, setMode] = useState('year');
+  const [fromPick, setFromPick] = useState(null);
+  const [toPick, setToPick] = useState(null);
+  const custom = mode === 'custom';
+
+  // Until dates are picked: the last 13 weeks of data.
+  const lastWeek = useMemo(() => metrics.reduce((max, m) => (m.week > max ? m.week : max), ''), [metrics]);
+  const fromDate = fromPick ?? (lastWeek ? isoDate(weekDay(lastWeek, -12 * 7)) : '');
+  const toDate = toPick ?? (lastWeek ? isoDate(weekDay(lastWeek, 6)) : '');
+  const range = useMemo(() => (custom ? weeksForDates(fromDate, toDate) : null), [custom, fromDate, toDate]);
+
   const customerNames = useMemo(
-    () => distinctCustomers(metrics.filter((m) => m.week.startsWith(`${year}-`))),
-    [metrics, year],
+    () => distinctCustomers(metrics.filter((m) => (
+      custom ? Boolean(range) && m.week >= range.from && m.week <= range.to : m.week.startsWith(`${year}-`)
+    ))),
+    [metrics, year, custom, range],
   );
   const groups = useMemo(() => distinctCustomerGroups(customerNames), [customerNames]);
   const [customerPick, setCustomerPick] = useState('ALL');
   const customer = groups.includes(customerPick) ? customerPick : 'ALL';
 
-  const review = useMemo(
-    () => (year ? buildYearReview(year, defectRows, prodVolRows, { customer }) : null),
-    [year, customer, defectRows, prodVolRows],
-  );
+  const review = useMemo(() => {
+    if (custom) return range ? buildRangeReview(range.from, range.to, defectRows, prodVolRows, { customer }) : null;
+    return year ? buildYearReview(year, defectRows, prodVolRows, { customer }) : null;
+  }, [custom, range, year, customer, defectRows, prodVolRows]);
 
   const digestRef = useRef(null);
   const [exporting, setExporting] = useState(false);
-  const [edits, update] = useFocusEdits(`smt-year-focus:${year}:${customer}`);
+  const periodId = custom ? `${range?.from}_${range?.to}` : year;
+  const [edits, update] = useFocusEdits(`smt-year-focus:${periodId}:${customer}`);
 
-  if (!review) {
+  if (!years.length) {
     return (
       <div id="yc-root">
         <Card><div style={{ fontSize: 12, color: 'var(--yc-muted)' }}>Import Defect Data and Production Volume on the Yield tab first. The yearly review is built from matched weeks.</div></Card>
@@ -136,15 +171,20 @@ export default function YearReviewView({ defectRows, prodVolRows, showToast }) {
     );
   }
 
-  const preliminary = new Date() < review.closesAt;
-  const focusItems = mergeFocus(review, edits);
+  const preliminary = Boolean(review) && new Date() < review.closesAt;
+  const focusItems = review ? mergeFocus(review, edits) : [];
   const title = customer === 'ALL' ? 'All Customers' : customer;
   const combined = combinedCustomerGroups(customerNames);
+  const periodDates = range ? `${dayLabel(weekDay(range.from))} – ${dayLabel(weekDay(range.to, 6))}` : '';
+  const weekSpan = range ? [...new Set([range.from, range.to])].map(weekLabel).join('–') : '';
+  const heading = custom ? `Review ${periodDates} · ${weekSpan}` : `Year in Review ${year}`;
+  const focusTitle = custom ? 'NEXT FOCUS' : `${Number(year) + 1} FOCUS`;
 
   async function handleExport() {
     setExporting(true);
     try {
-      await downloadPng(digestRef.current, `SMT_Year_Review_${review.year}_${title.replace(/[^\w-]+/g, '_')}.png`);
+      const name = custom ? `SMT_Review_${range.from}_to_${range.to}` : `SMT_Year_Review_${year}`;
+      await downloadPng(digestRef.current, `${name}_${title.replace(/[^\w-]+/g, '_')}.png`);
       showToast('✓ PNG downloaded');
     } catch (err) {
       showToast(`Export failed: ${err.message}`);
@@ -158,44 +198,62 @@ export default function YearReviewView({ defectRows, prodVolRows, showToast }) {
       <Card>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
           <div>
-            <div className="ct" style={{ marginBottom: 2 }}>📅 YEAR IN REVIEW {review.year}{preliminary ? ' — PRELIMINARY' : ''}</div>
+            <div className="ct" style={{ marginBottom: 2 }}>📅 {custom ? 'PERIOD REVIEW' : `YEAR IN REVIEW ${year}`}{preliminary ? ' — PRELIMINARY' : ''}</div>
             <div style={{ fontSize: 10, color: 'var(--yc-muted)' }}>Export as one image, in the same style as the weekly digest.</div>
           </div>
-          <button className="btn bg" onClick={handleExport} disabled={exporting}>
-            {exporting ? 'EXPORTING…' : '🖼 EXPORT YEAR PNG'}
+          <button className="btn bg" onClick={handleExport} disabled={exporting || !review}>
+            {exporting ? 'EXPORTING…' : '🖼 EXPORT PNG'}
           </button>
         </div>
         <div className="fw" style={{ margin: '12px 0 8px' }}>
-          <FilterField label="YEAR" value={year} onChange={setYearPick} width={120} options={years} />
+          <FilterField label="PERIOD" value={mode} onChange={setMode} width={140}
+            options={[{ value: 'year', label: 'Full year' }, { value: 'custom', label: 'Custom dates' }]} />
+          {custom ? (
+            <>
+              <DateField label="FROM" value={fromDate} onChange={setFromPick} />
+              <DateField label="TO" value={toDate} onChange={setToPick} />
+            </>
+          ) : <FilterField label="YEAR" value={year} onChange={setYearPick} width={120} options={years} />}
           <FilterField label="CUSTOMER" value={customer} onChange={setCustomerPick} width={220}
             options={[{ value: 'ALL', label: 'All Customers' }, ...groups]} />
         </div>
-        <div style={{ fontSize: 10, color: 'var(--yc-muted2)', lineHeight: 1.7 }}>
-          {`Production data in ${review.weekCount} of ${review.weeksInYear} weeks (${weekLabel(review.firstWeek)} – ${weekLabel(review.lastWeek)}).`}
-          {preliminary && ` ${review.year} closes Monday ${formatDate(review.closesAt)} 07:00, so these numbers can still change.`}
-          {combined.map((g) => ` ${g.name} = ${g.members.join(' + ')}.`).join('')}
-        </div>
-        {review.unmatchedDefects > 0 && (
-          <div style={{ fontSize: 10, color: '#f59e0b', marginTop: 6 }}>
-            ⚠ {fmtInt(review.unmatchedDefects)} defect record(s) have no matching Production Volume and are left out. See Data Health.
+        {!review ? (
+          <div style={{ fontSize: 12, color: '#f59e0b', marginTop: 8 }}>
+            {custom && !range ? 'Pick a From date and a To date that is not before it.' : 'No production data in these dates.'}
           </div>
+        ) : (
+          <>
+            <div style={{ fontSize: 10, color: 'var(--yc-muted2)', lineHeight: 1.7 }}>
+              {custom && `Dates count as whole weeks, Monday to Sunday: ${periodDates}. `}
+              {`Production data in ${review.weekCount} of ${review.weeksInPeriod} weeks (${weekLabel(review.firstWeek)} – ${weekLabel(review.lastWeek)}).`}
+              {preliminary && ` This period closes Monday ${formatDate(review.closesAt)} 07:00, so these numbers can still change.`}
+              {combined.map((g) => ` ${g.name} = ${g.members.join(' + ')}.`).join('')}
+            </div>
+            {review.unmatchedDefects > 0 && (
+              <div style={{ fontSize: 10, color: '#f59e0b', marginTop: 6 }}>
+                ⚠ {fmtInt(review.unmatchedDefects)} defect record(s) have no matching Production Volume and are left out. See Data Health.
+              </div>
+            )}
+            {review.zeroDefectCombos > 0 && (
+              <div style={{ fontSize: 10, color: '#f59e0b', marginTop: 4 }}>
+                ⚠ {fmtInt(review.zeroDefectCombos)} week/model row(s) have production but no defect record, counted as 100% yield. Check no defect file is missing.
+              </div>
+            )}
+            <div style={{ marginTop: 12, maxHeight: 700, overflow: 'auto', border: '1px solid var(--yc-border)', borderRadius: 8 }}>
+              <YearDigest ref={digestRef} review={review} title={title} heading={heading} preliminary={preliminary} focusItems={focusItems} />
+            </div>
+          </>
         )}
-        {review.zeroDefectCombos > 0 && (
-          <div style={{ fontSize: 10, color: '#f59e0b', marginTop: 4 }}>
-            ⚠ {fmtInt(review.zeroDefectCombos)} week/model row(s) have production but no defect record, counted as 100% yield. Check no defect file is missing.
-          </div>
-        )}
-        <div style={{ marginTop: 12, maxHeight: 700, overflow: 'auto', border: '1px solid var(--yc-border)', borderRadius: 8 }}>
-          <YearDigest ref={digestRef} review={review} title={title} preliminary={preliminary} focusItems={focusItems} />
-        </div>
       </Card>
 
-      <Card title={`🎯 EDIT ${Number(review.year) + 1} FOCUS`}>
-        <div style={{ fontSize: 10, color: 'var(--yc-muted)', marginBottom: 8 }}>
-          Changes show in the image above. The starting target is a placeholder 30% cut, so set your own. Saved in this browser only.
-        </div>
-        <FocusEditor items={focusItems} options={review.pareto.map((p) => p.defect)} update={update} />
-      </Card>
+      {review && (
+        <Card title={`🎯 EDIT ${focusTitle}`}>
+          <div style={{ fontSize: 10, color: 'var(--yc-muted)', marginBottom: 8 }}>
+            Changes show in the image above. The starting target is a placeholder 30% cut, so set your own. Saved in this browser only, per period and customer.
+          </div>
+          <FocusEditor items={focusItems} options={review.pareto.map((p) => p.defect)} update={update} />
+        </Card>
+      )}
     </div>
   );
 }

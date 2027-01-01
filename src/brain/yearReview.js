@@ -1,13 +1,14 @@
 // ============================================
-// yearReview.js — numbers behind the Year in Review tab: scorecard, monthly
-// trend, top-defect Pareto (H1 vs H2), customer/model ranking and suggested
-// focus items. Pure functions, no DOM.
+// yearReview.js — numbers behind the Year in Review tab, for a full year or a
+// range of weeks: scorecard, trend, top-defect Pareto (first vs second half),
+// customer/model ranking and suggested focus items. Pure functions, no DOM.
 //
 // A week belongs to the year in its label ("2026-W53" -> 2026). That agrees
 // with weekToMonth(), so the 12 monthly rows always add up to the year.
+// Production volume is weekly, so a date range always covers whole weeks.
 // ============================================
 
-import { calcMetrics, monthlySummary, normKey } from './metrics.js';
+import { calcMetrics, normKey } from './metrics.js';
 import { isoWeek, isoWeekStart, weekToMonth, SHIFT_DAY_START_HOUR } from './datetime.js';
 import { customerGroupOf } from './customerGroups.js';
 
@@ -46,13 +47,76 @@ export function isoWeeksInYear(year) {
   return Number(isoWeek(new Date(Number(year), 11, 28)).slice(6));
 }
 
-/** The moment the year's last working week closes (Monday 07:00). */
-export function yearClosesAt(year) {
-  const lastWeek = isoWeeksInYear(year);
-  const end = isoWeekStart(`${year}-W${String(lastWeek).padStart(2, '0')}`);
+/** The moment a working week closes (the following Monday 07:00). */
+export function weekCloses(week) {
+  const end = isoWeekStart(week);
   end.setDate(end.getDate() + 7);
   end.setHours(SHIFT_DAY_START_HOUR, 0, 0, 0);
   return end;
+}
+
+/** The moment the year's last working week closes. */
+export function yearClosesAt(year) {
+  return weekCloses(`${year}-W${String(isoWeeksInYear(year)).padStart(2, '0')}`);
+}
+
+/**
+ * The weeks holding two "YYYY-MM-DD" dates, or null if either date is missing
+ * or implausible, or the range is backwards.
+ */
+export function weeksForDates(fromDate, toDate) {
+  const parse = (s) => {
+    const m = String(s || '').match(/^(20\d{2})-(\d{2})-(\d{2})$/);
+    return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
+  };
+  const from = parse(fromDate);
+  const to = parse(toDate);
+  return from && to && from <= to ? { from: isoWeek(from), to: isoWeek(to) } : null;
+}
+
+function weeksBetween(from, to) {
+  const list = [];
+  const monday = isoWeekStart(from);
+  for (let week = from; week <= to; week = isoWeek(monday)) {
+    list.push(week);
+    monday.setDate(monday.getDate() + 7);
+  }
+  return list;
+}
+
+const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const weekShort = (week) => `WW${week.slice(6)}`;
+const quarterOf = (week) => {
+  const [y, m] = weekToMonth(week).split('-');
+  return `${y}-Q${Math.ceil(Number(m) / 3)}`;
+};
+
+/**
+ * The columns of the trend and tables: 12 months for a year; for a date range
+ * weeks (up to 14), then months (up to 18), then quarters.
+ */
+function bucketsFor(weeks, year) {
+  let unit = 'month';
+  let keyOf = weekToMonth;
+  let keys = year
+    ? MONTH_SHORT.map((_, i) => `${year}-${String(i + 1).padStart(2, '0')}`)
+    : [...new Set(weeks.map(weekToMonth))];
+  if (!year && weeks.length <= 14) {
+    unit = 'week';
+    keyOf = (w) => w;
+    keys = weeks;
+  } else if (!year && keys.length > 18) {
+    unit = 'quarter';
+    keyOf = quarterOf;
+    keys = [...new Set(weeks.map(quarterOf))];
+  }
+  const manyYears = new Set(keys.map((k) => k.slice(0, 4))).size > 1;
+  const labelOf = (k) => {
+    if (unit === 'week') return weekShort(k);
+    const name = unit === 'quarter' ? k.slice(5) : MONTH_SHORT[Number(k.slice(5)) - 1];
+    return manyYears ? `${name} ${k.slice(2, 4)}` : name;
+  };
+  return { unit, keyOf, keys, labels: keys.map(labelOf) };
 }
 
 function trendWord(h1Rate, h2Rate) {
@@ -61,20 +125,6 @@ function trendWord(h1Rate, h2Rate) {
   const change = (h2Rate - h1Rate) / h1Rate;
   if (Math.abs(change) <= SAME_BAND) return 'same';
   return change < 0 ? 'better' : 'worse';
-}
-
-/**
- * Up to three suggested focus items: the biggest defects of the second half
- * (the most current problems), or of the whole year if H2 has no records.
- * The rate and model describe that same period.
- */
-function suggestFocus(rows, h2Rows, inspected, h2Inspected) {
-  const useH2 = h2Rows.length > 0 && h2Inspected > 0;
-  const scope = useH2 ? h2Rows : rows;
-  const base = useH2 ? h2Inspected : inspected;
-  return countBy(scope, (d) => d.defect).slice(0, 3).map(([defect]) => (
-    focusFor(defect, scope, base, useH2 ? 'H2' : 'Year')
-  ));
 }
 
 function focusFor(defect, scope, inspected, period) {
@@ -98,18 +148,19 @@ const topName = (rows, keyFn) => countBy(rows, keyFn)[0] || ['', 0];
 
 /**
  * The extra breakdowns shown on a single customer's page.
- * @param {MetricRow[]} metrics  matched metrics for the year and customer
+ * @param {MetricRow[]} metrics  matched metrics for the period and customer
  * @param {DefectRow[]} rows     defect rows with production volume
  * @param {string[]} defects     the Pareto's defect names, biggest first
+ * @param {object} buckets       result of bucketsFor()
+ * @param {Function} isFirst     whether a row falls in the period's first half
  */
-function customerDetail(metrics, rows, defects) {
-  const isH1 = (r) => monthNumber(r.week) <= 6;
+function customerDetail(metrics, rows, defects, { keys, keyOf }, isFirst) {
   const totals = (list) => {
     const inspected = sumOf(list, 'totalInsp');
     const failed = sumOf(list, 'totalFailed');
     return { inspected, failed, yieldPct: yieldOf(inspected, failed) };
   };
-  const monthsOf = (list) => Array.from({ length: 12 }, (_, i) => totals(list.filter((m) => monthNumber(m.week) === i + 1)));
+  const bucketsOf = (list) => keys.map((k) => totals(list.filter((m) => keyOf(m.week) === k)));
 
   const side = (inspKey, failKey) => {
     const inspected = sumOf(metrics, inspKey);
@@ -117,12 +168,12 @@ function customerDetail(metrics, rows, defects) {
     return { inspected, failed, yieldPct: yieldOf(inspected, failed) };
   };
 
-  const monthInspected = monthsOf(metrics).map((m) => m.inspected);
-  const defectMonths = defects.map((defect) => {
+  const bucketInspected = bucketsOf(metrics).map((b) => b.inspected);
+  const defectBuckets = defects.map((defect) => {
     const hits = rows.filter((d) => d.defect === defect);
     return {
       defect,
-      rates: monthInspected.map((inspected, i) => per1000(hits.filter((d) => monthNumber(d.week) === i + 1).length, inspected)),
+      rates: bucketInspected.map((inspected, i) => per1000(hits.filter((d) => keyOf(d.week) === keys[i]).length, inspected)),
     };
   });
 
@@ -138,8 +189,8 @@ function customerDetail(metrics, rows, defects) {
     const own = rows.filter((d) => modelKey(d) === k);
     const [topDefect, topDefectCount] = topName(own, (d) => d.defect);
     const [topComp, topCompCount] = topName(own, (d) => d.comp);
-    const h1 = totals(list.filter(isH1));
-    const h2 = totals(list.filter((m) => !isH1(m)));
+    const first = totals(list.filter(isFirst));
+    const second = totals(list.filter((m) => !isFirst(m)));
     return {
       model: String(list[0].model || '').trim(),
       ...totals(list),
@@ -147,8 +198,8 @@ function customerDetail(metrics, rows, defects) {
       topDefectCount,
       topComp,
       topCompCount,
-      trend: trendWord(failRate(h1), failRate(h2)),
-      months: monthsOf(list),
+      trend: trendWord(failRate(first), failRate(second)),
+      buckets: bucketsOf(list),
     };
   }).sort((a, b) => b.failed - a.failed || b.inspected - a.inspected);
 
@@ -179,7 +230,7 @@ function customerDetail(metrics, rows, defects) {
 
   return {
     sides: { top: side('inspTOP', 'failedTOP'), bot: side('inspBOT', 'failedBOT') },
-    defectMonths,
+    defectBuckets,
     models,
     hotspots,
     worstWeeks,
@@ -187,58 +238,85 @@ function customerDetail(metrics, rows, defects) {
 }
 
 /**
+ * Review of one calendar (ISO) year.
  * @param {string} year              e.g. "2026"
  * @param {DefectRow[]} defectRows
  * @param {ProdVolRow[]} prodVolRows
  * @param {{customer?:string}} [opts]  customer group name, or 'ALL'
  * @returns {object|null} null when the year/customer has no matched production data
  */
-export function buildYearReview(year, defectRows, prodVolRows, { customer = 'ALL' } = {}) {
-  const wanted = (r) => yearOfWeek(r.week) === String(year)
+export function buildYearReview(year, defectRows, prodVolRows, opts) {
+  const last = String(isoWeeksInYear(year)).padStart(2, '0');
+  return buildReview({ year: String(year), from: `${year}-W01`, to: `${year}-W${last}` }, defectRows, prodVolRows, opts);
+}
+
+/** Review of the weeks `from`..`to` inclusive (labels like "2026-W27"). */
+export function buildRangeReview(from, to, defectRows, prodVolRows, opts) {
+  return buildReview({ year: null, from, to }, defectRows, prodVolRows, opts);
+}
+
+function buildReview({ year, from, to }, defectRows, prodVolRows, { customer = 'ALL' } = {}) {
+  const wanted = (r) => r.week >= from && r.week <= to
     && (customer === 'ALL' || customerGroupOf(r.customer) === customer);
-  const yearProd = prodVolRows.filter(wanted);
-  const yearDefects = defectRows.filter(wanted);
-  const metrics = calcMetrics(yearDefects, yearProd);
+  const periodProd = prodVolRows.filter(wanted);
+  const periodDefects = defectRows.filter(wanted);
+  const metrics = calcMetrics(periodDefects, periodProd);
   if (!metrics.length) return null;
 
   // Only defects that have production volume, so defect counts and yield
   // always describe the same set of boards.
-  const prodKeys = new Set(yearProd.map((p) => normKey(p.week, p.customer, p.model)));
-  const rows = yearDefects.filter((d) => prodKeys.has(normKey(d.week, d.customer, d.model)));
+  const prodKeys = new Set(periodProd.map((p) => normKey(p.week, p.customer, p.model)));
+  const rows = periodDefects.filter((d) => prodKeys.has(normKey(d.week, d.customer, d.model)));
 
   const inspected = sumOf(metrics, 'totalInsp');
   const failed = sumOf(metrics, 'totalFailed');
   const weeks = [...new Set(metrics.map((m) => m.week))].sort();
 
-  const byMonth = new Map(monthlySummary(metrics).map((m) => [Number(m.month.slice(5, 7)), m]));
-  const defectsByMonth = new Map(countBy(rows, (d) => monthNumber(d.week)));
-  const months = Array.from({ length: 12 }, (_, i) => {
-    const m = byMonth.get(i + 1);
-    if (!m) return { month: i + 1, inspected: 0, failed: 0, yieldPct: null, defects: 0, rate: null };
-    const defects = defectsByMonth.get(i + 1) || 0;
+  // A date range may reach past the data on either side; no empty columns.
+  const dataWeeks = prodVolRows.map((p) => p.week).sort();
+  const first = from > dataWeeks[0] ? from : dataWeeks[0];
+  const last = to < dataWeeks[dataWeeks.length - 1] ? to : dataWeeks[dataWeeks.length - 1];
+  const bucketing = bucketsFor(year ? [] : weeksBetween(first, last), year);
+  const buckets = bucketing.keys.map((key, i) => {
+    const own = metrics.filter((m) => bucketing.keyOf(m.week) === key);
+    const bucketInspected = sumOf(own, 'totalInsp');
+    const bucketFailed = sumOf(own, 'totalFailed');
+    const defects = rows.filter((d) => bucketing.keyOf(d.week) === key).length;
     return {
-      month: i + 1,
-      inspected: m.totalInsp,
-      failed: m.totalFailed,
-      yieldPct: yieldOf(m.totalInsp, m.totalFailed),
+      key,
+      label: bucketing.labels[i],
+      inspected: bucketInspected,
+      failed: bucketFailed,
+      yieldPct: yieldOf(bucketInspected, bucketFailed),
       defects,
-      rate: per1000(defects, m.totalInsp),
+      rate: per1000(defects, bucketInspected),
     };
   });
-  const ranked = months.filter((m) => m.yieldPct != null).sort((a, b) => b.yieldPct - a.yieldPct);
-  const bestMonth = ranked.length > 1 ? ranked[0] : null;
-  const worstMonth = ranked.length > 1 ? ranked[ranked.length - 1] : null;
+  const ranked = buckets.filter((b) => b.yieldPct != null).sort((a, b) => b.yieldPct - a.yieldPct);
+  const best = ranked.length > 1 ? ranked[0] : null;
+  const worst = ranked.length > 1 ? ranked[ranked.length - 1] : null;
 
-  const isH1 = (r) => monthNumber(r.week) <= 6;
-  const h1Inspected = sumOf(metrics.filter(isH1), 'totalInsp');
-  const h2Inspected = inspected - h1Inspected;
-  const h1Rows = rows.filter(isH1);
-  const h2Rows = rows.filter((r) => !isH1(r));
-  const h1Counts = new Map(countBy(h1Rows, (d) => d.defect));
-  const h2Counts = new Map(countBy(h2Rows, (d) => d.defect));
+  // A year splits at the end of June; a range splits its data weeks in two.
+  const cut = weeks[Math.ceil(weeks.length / 2) - 1];
+  const isFirst = year ? (r) => monthNumber(r.week) <= 6 : (r) => r.week <= cut;
+  const span = (list) => {
+    if (!list.length) return '';
+    const ends = [...new Set([list[0], list[list.length - 1]])];
+    return ends.map(weekShort).join('–');
+  };
+  const halves = year
+    ? { first: 'H1', second: 'H2', firstSpan: 'January–June', secondSpan: 'July–December' }
+    : { first: '1st half', second: '2nd half', firstSpan: span(weeks.filter((w) => w <= cut)), secondSpan: span(weeks.filter((w) => w > cut)) };
+
+  const firstInspected = sumOf(metrics.filter(isFirst), 'totalInsp');
+  const secondInspected = inspected - firstInspected;
+  const firstRows = rows.filter(isFirst);
+  const secondRows = rows.filter((r) => !isFirst(r));
+  const firstCounts = new Map(countBy(firstRows, (d) => d.defect));
+  const secondCounts = new Map(countBy(secondRows, (d) => d.defect));
   const pareto = countBy(rows, (d) => d.defect).slice(0, 10).map(([defect, count]) => {
-    const h1Rate = per1000(h1Counts.get(defect) || 0, h1Inspected);
-    const h2Rate = per1000(h2Counts.get(defect) || 0, h2Inspected);
+    const firstRate = per1000(firstCounts.get(defect) || 0, firstInspected);
+    const secondRate = per1000(secondCounts.get(defect) || 0, secondInspected);
     const hits = rows.filter((d) => d.defect === defect);
     const [topModel, topModelCount] = countBy(hits, (d) => d.model)[0];
     const [topComp, topCompCount] = countBy(hits, (d) => d.comp)[0];
@@ -250,9 +328,9 @@ export function buildYearReview(year, defectRows, prodVolRows, { customer = 'ALL
       defect,
       count,
       share: rows.length ? (count / rows.length) * 100 : 0,
-      h1Rate,
-      h2Rate,
-      trend: trendWord(h1Rate, h2Rate),
+      firstRate,
+      secondRate,
+      trend: trendWord(firstRate, secondRate),
     };
   });
 
@@ -292,8 +370,20 @@ export function buildYearReview(year, defectRows, prodVolRows, { customer = 'ALL
     (m) => ({ customer: groupName(m), model: modelName(m) }),
   );
 
+  // Focus on the second half (the most current problems), or on the whole
+  // period when the second half has no records.
+  const useSecond = secondRows.length > 0 && secondInspected > 0;
+  const focusScope = useSecond ? secondRows : rows;
+  const focusBase = useSecond ? secondInspected : inspected;
+  const focusPeriod = useSecond ? halves.second : (year ? 'Year' : 'Period');
+  const focusOf = (defect) => focusFor(defect, focusScope, focusBase, focusPeriod);
+
   return {
-    year: String(year),
+    year,
+    from,
+    to,
+    unit: bucketing.unit,
+    halves,
     inspected,
     failed,
     defects: rows.length,
@@ -302,24 +392,21 @@ export function buildYearReview(year, defectRows, prodVolRows, { customer = 'ALL
     weekCount: weeks.length,
     firstWeek: weeks[0],
     lastWeek: weeks[weeks.length - 1],
-    weeksInYear: isoWeeksInYear(year),
-    closesAt: yearClosesAt(year),
-    unmatchedDefects: yearDefects.length - rows.length,
+    weeksInPeriod: weeksBetween(from, to).length,
+    closesAt: weekCloses(to),
+    unmatchedDefects: periodDefects.length - rows.length,
     // Production rows with no defect record count as 100% yield. That may be
     // true, or it may be a defect file that was never imported.
     zeroDefectCombos: metrics.filter((m) => m.totalDefects === 0 && m.totalInsp > 0).length,
-    months,
-    bestMonth,
-    worstMonth,
+    buckets,
+    best,
+    worst,
     pareto,
     customers,
     models,
-    detail: customer === 'ALL' ? null : customerDetail(metrics, rows, pareto.map((x) => x.defect)),
-    focus: suggestFocus(rows, h2Rows, inspected, h2Inspected),
+    detail: customer === 'ALL' ? null : customerDetail(metrics, rows, pareto.map((x) => x.defect), bucketing, isFirst),
+    focus: countBy(focusScope, (d) => d.defect).slice(0, 3).map(([defect]) => focusOf(defect)),
     /** Recomputes a focus item after the user swaps in a different defect. */
-    focusFor: (defect) => {
-      const useH2 = h2Rows.length > 0 && h2Inspected > 0;
-      return focusFor(defect, useH2 ? h2Rows : rows, useH2 ? h2Inspected : inspected, useH2 ? 'H2' : 'Year');
-    },
+    focusFor: focusOf,
   };
 }

@@ -1,7 +1,12 @@
 // Shared styling for the Year in Review digest.
 import { YIELD_TARGET } from '../../brain/index.js';
 
-export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** Wording for the review's column size. */
+export const UNIT = {
+  week: { one: 'Week', adjective: 'Weekly' },
+  month: { one: 'Month', adjective: 'Monthly' },
+  quarter: { one: 'Quarter', adjective: 'Quarterly' },
+};
 
 // Same fixed light "email document" palette as the weekly digest. Laid out
 // with plain divs: the app's #yc-root table styles would otherwise leak in.
@@ -15,7 +20,7 @@ export const TREND_PILL = {
   better: { text: 'BETTER ↓', tone: 'green' },
   worse: { text: 'WORSE ↑', tone: 'red' },
   same: { text: 'ABOUT SAME →', tone: 'amber' },
-  new: { text: 'NEW IN H2', tone: 'orange' },
+  new: { text: 'NEW', tone: 'orange' },
 };
 
 export const fmtRate = (v) => (v == null ? '—' : v.toFixed(v > 0 && v < 0.1 ? 3 : 2));
